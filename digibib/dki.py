@@ -251,6 +251,11 @@ def decode(body: bytes, modern: bool, author_signatures=()) -> Page:
             name = raw.rstrip(b"\x00").decode("cp1252", errors="replace")
             if name and (opcode == 0x0B or re.search(r"\.(bmp|gif|jpe?g|png|tiff?)$", name, re.I)):
                 illustrations.append(name)
+        elif opcode in (0x0A, 0x86):
+            # Width, height, name length, name: block (0A) and inline (86) pictures.
+            name = payload[5:5 + payload[4]].rstrip(b"\x00").decode("cp1252", errors="replace")
+            if name:
+                illustrations.append(name)
         elif opcode == 0x13 and not edition:
             edition = payload[1:].decode("cp1252", errors="replace")
 
