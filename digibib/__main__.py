@@ -447,8 +447,11 @@ def main():
                 self.link_targets[tag] = target
                 self.paper.tag_add("reference", f"1.0+{start}c", f"1.0+{end}c")
                 self.paper.tag_add(tag, f"1.0+{start}c", f"1.0+{end}c")
-            if page.illustrations:
-                self.show_illustrations(page.illustrations)
+            # Early discs use the same token for footnote anchors ("f1"): skip those.
+            pictures = [name for name in page.illustrations if "." in name
+                        or (self.illustrations and self.illustrations.find(name))]
+            if pictures:
+                self.show_illustrations(pictures)
             self.metadata.configure(text="  ·  ".join(filter(None, (
                 f"Reader pages {index + 1:,}–{stop:,}" if stop > index + 1 else "",
                 page.edition,

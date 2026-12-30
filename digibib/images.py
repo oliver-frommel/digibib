@@ -1,4 +1,4 @@
-"""Locate loose illustrations and read the version 270 IMAGES.LIB directory."""
+"""Locate loose illustrations and read the IMAGES.LIB directory (versions 239 to 380)."""
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from struct import unpack_from
@@ -25,7 +25,6 @@ class Illustrations:
     def __init__(self, folder: Path):
         self.loose = {}
         self.packed = {}
-        self.archive = None
         directories = (folder, folder.parent) if folder.name.casefold() == "data" else (folder,)
         for directory in directories:
             images = named_child(directory, "images")
@@ -34,38 +33,50 @@ class Illustrations:
             for entry in images.iterdir():
                 if entry.is_dir() and entry.name in ("1", "2", "3", "4"):
                     self.index_files(entry.iterdir(), int(entry.name))
+                elif entry.is_dir() and entry.name.casefold() == "huge":
+                    # "Kunst für Kenner" keeps its pictures in numbered subfolders.
+                    for part in entry.iterdir():
+                        if part.is_dir() and not part.name.startswith("@"):
+                            self.index_files(part.iterdir(), 5)
                 elif entry.is_file():
                     self.index_files((entry,), 0)
-            if not self.packed:
-                archive = named_child(images, "images.lib")
-                if archive and archive.is_file():
-                    self.packed = read_archive(archive)
-                    self.archive = archive
+            for entry in images.iterdir():
+                if entry.name.casefold() == "images.lib" and entry.is_file():
+                    for stem, (offset, length) in read_archive(entry).items():
+                        self.packed.setdefault(stem, (entry, offset, length))
 
     def index_files(self, entries, level):
         for entry in entries:
-            if entry.suffix.casefold() not in SUFFIXES or not entry.is_file():
+            if entry.suffix.casefold() not in SUFFIXES or (level < 5 and not entry.is_file()):
                 continue
             for key in (entry.name.casefold(), entry.stem.casefold()):
                 if key not in self.loose or level > self.loose[key][0]:
                     self.loose[key] = level, entry
 
-    def read(self, reference: str) -> Path | BytesIO | None:
+    def find(self, reference: str) -> Path | tuple[Path, int, int] | None:
+        """Return a loose file or an archive slice without reading the picture."""
         name = image_name(reference)
-        file = self.loose.get(name.name.casefold()) or self.loose.get(name.stem.casefold())
+        stem = name.stem.casefold()
+        # Early discs refer to VS01-000 but store VS01_000.
+        alternative = stem.replace("-", "_")
+        file = (self.loose.get(name.name.casefold()) or self.loose.get(stem)
+                or self.loose.get(alternative))
         if file:
             return file[1]
-        packed = self.packed.get(name.stem.casefold())
-        if packed:
-            offset, length = packed
-            with self.archive.open("rb") as file:
-                file.seek(offset)
-                return BytesIO(file.read(length))
-        return None
+        return self.packed.get(stem) or self.packed.get(alternative)
+
+    def read(self, reference: str) -> Path | BytesIO | None:
+        found = self.find(reference)
+        if not isinstance(found, tuple):
+            return found
+        archive, offset, length = found
+        with archive.open("rb") as file:
+            file.seek(offset)
+            return BytesIO(file.read(length))
 
 
 def read_archive(path: Path) -> dict[str, tuple[int, int]]:
-    # Observed on DB016. Each entry has a name and five 13-byte rendition slots.
+    # Observed on DB012 to DB098. Each entry has a name and five 13-byte rendition slots.
     with path.open("rb") as file:
         header = file.read(32)
         if len(header) != 32:
@@ -73,7 +84,7 @@ def read_archive(path: Path) -> dict[str, tuple[int, int]]:
         magic, version, count = unpack_from("<III", header)
         file_size = path.stat().st_size
         table_end = 32 + count * 95
-        if magic != MAGIC or version != 270 or table_end > file_size:
+        if magic != MAGIC or not 200 <= version < 400 or table_end > file_size:
             return {}
         index = {}
         for _ in range(count):
@@ -84,7 +95,7 @@ def read_archive(path: Path) -> dict[str, tuple[int, int]]:
             variants = []
             for slot in range(30, 95, 13):
                 width, height, offset, length, kind = unpack_from("<HHIIB", entry, slot)
-                if (kind in (1, 2) and width and height and table_end <= offset
+                if (1 <= kind <= 10 and width and height and table_end <= offset
                         and 0 < length <= 32 * 1024 * 1024 and offset + length <= file_size):
                     variants.append((width * height, offset, length))
             if variants:
